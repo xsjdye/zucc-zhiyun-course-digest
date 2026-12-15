@@ -8,6 +8,7 @@ description: 当用户提到「学在城院」「智云课堂」，或要把某�
 > 本文件是给**任意 AI 助手**读的执行说明，无需安装任何东西。
 > 但**能否自动取数取决于你（这个 AI）能不能操作浏览器**——见第七节，取不到数据时要如实告诉用户。
 > 适用平台：本机 AI（Qoder / Cursor / Claude Desktop 等）、云端 AI（各类网页版助手）均可用。
+> 如果用户要建立长期维护的课程资料库、导出 Word、维护考点/题型/课本或生成模拟卷，请改用 [`skills/zucc-course-system/SKILL.md`](skills/zucc-course-system/SKILL.md)。本文件继续负责单节整理与取数。
 
 ---
 

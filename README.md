@@ -1,13 +1,38 @@
 # zucc-zhiyun-course-digest
 
 > **学在城院 · 智云课堂课后整理助手**
-> 让**能操作浏览器的 AI 助手**（Qoder / Cursor / Claude Desktop 等）把一节课堂整理成带依据的笔记。
-> 你只需登录一次，取数、读课件、对齐时间轴、出笔记全部由 AI 做完。
+> 保留“一次整理一节课堂”的轻量用法，也能把它升级为本地课程资料库：逐节积累、持续更新课程概览，归档考点与考试材料，并按证据生成 Word 复习资料和模拟卷。
+> 你只需登录一次，取数与内容分析由当前可操作浏览器的 AI 助手完成；写资料库、校验和导出 Word 由共享本地工具完成。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/xsjdye/zucc-zhiyun-course-digest)](https://github.com/xsjdye/zucc-zhiyun-course-digest/releases/latest)
 
 ⚠️ 非浙大城市学院官方项目，仅供同学**个人学习**使用。请遵守学校相关规定。
+
+---
+
+## 新：本地课程复习系统
+
+只整理一节课时，下面原来的 `PROMPT.md` / `SKILL.md` 用法不变。若你想长期维护一门课，从 [`course-system/README.md`](course-system/README.md) 开始：
+
+```bash
+python3 scripts/course-system.py init-library ~/Documents/学习资料库
+python3 scripts/course-system.py add-course ~/Documents/学习资料库 \
+  --name "课程名" --term "2026 秋季"
+python3 scripts/course-system.py add-lesson ~/Documents/学习资料库 \
+  --course "课程名" --date 2026-10-15 --sequence 1 --title "本讲主题"
+```
+
+它会建立课程外的私有资料库，按课程、课时和考试信息归档。Word 由 Markdown 源稿生成：
+
+- 每节有可选章节的复习资料，考勤只记录“课堂是否出现签到”，不推断本人签到；
+- 课程总览和课时索引由稳定 ID 生成，目录改名不会断引用；
+- 考点、题型、历年试题和课本都保留证据级别与本地来源；
+- 模拟卷只在明确请求时生成，并校验题型、分值、覆盖范围和证据级别；
+- 旧版 v2 笔记可无损迁入，原目录不改；重复迁移不会重复建课；
+- WorkBuddy、Codex、Claude Code、豆包工作和 DSH 共用一份核心规则，按实际能力降级。
+
+Agent 执行说明在 [`skills/zucc-course-system/SKILL.md`](skills/zucc-course-system/SKILL.md)，宿主入口在 [`adapters/`](adapters/README.md)。真实的逐字稿、课本、真题和个人笔记始终留在仓库外，不随公共仓库发布。
 
 ---
 
@@ -180,11 +205,17 @@ python scripts\privacy-scan.py
 zucc-zhiyun-course-digest/
 ├── SKILL.md               ★ 给 AI 读的完整执行说明
 ├── PROMPT.md              纯提示词单文件版（复制给任意 AI 即用）
+├── course-system/          ★ 本地课程资料库：建库、导出、考试库、模拟卷、检查
+├── course_system/          Python 标准库实现（索引、DOCX、迁移、隐私与校验）
+├── skills/                新课时系统共享 Skill
+├── adapters/              WorkBuddy / Codex / Claude Code / 豆包工作 / DSH 入口
 ├── examples/              输出模板 / 正常示例 / 降级示例 / 课程综述示例
-├── templates/             归档三件套：一讲 / 一门课 / 全部课程
+├── templates/             旧版归档三件套 + 课程系统模板
 ├── assets/                README 里的两张示意图
+├── tests/                 本地课程系统自动化测试（全部使用临时虚构资料）
 └── scripts/
     ├── fetch-lesson.js    ★ 取数脚本（浏览器控制台即运行环境）
+    ├── course-system.py    ★ 课程资料库命令行入口（仅 Python 标准库）
     ├── api-contract.md    接口契约与实测坑清单
     ├── asr-setup.md       本地转写兜底（平台转写没生成时才用）
     ├── test-fetch-lesson.js  zccFetch 控制流测试（改过脚本就跑）

@@ -1,0 +1,39 @@
+name: course-system
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+        python-version:
+          - "3.9"
+          - "3.12"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Existing template contract
+        run: python scripts/check-template-sync.py
+      - name: Privacy scanner self-test
+        run: python scripts/privacy-scan.py --selftest
+      - name: Public repository privacy scan
+        run: python scripts/privacy-scan.py
+      - name: Existing fetch control-flow tests
+        run: node scripts/test-fetch-lesson.js
+

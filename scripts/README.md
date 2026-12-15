@@ -5,6 +5,7 @@
 
 | 文件 | 是什么 | 什么时候用 |
 |---|---|---|
+| [`course-system.py`](course-system.py) | ★ **课程资料库入口**：建库、考试信息、Word 导出、模拟卷、审计、迁移 | 想长期维护多门课；保留当前单节取数流程。详见 [`course-system/README.md`](../course-system/README.md) |
 | [`fetch-lesson.js`](fetch-lesson.js) | ★ **取数脚本**：一次拿到课件帧 + 平台转写 + 课堂元信息 | 主流程。AI 能操作浏览器就由 AI 跑；不能就由你粘到 F12 控制台跑一次 |
 | [`api-contract.md`](api-contract.md) | 接口契约、字段结构、时间轴对齐机制、**实测坑清单** | 接口返回异常时**先查它**，别猜 |
 | [`asr-setup.md`](asr-setup.md) | 本地转写指南：**先体检电脑，再按配置选模型** | **兜底路径**——仅当平台转写没生成时才需要 |
@@ -75,6 +76,8 @@ python scripts\check-template-sync.py
 两个脚本**只用 Python 标准库，不需要 pip 装任何东西**，兼容 Python 3.8+。
 并且已内置输出编码兜底：在 GBK / C locale 下（Windows 控制台、或被 AI Agent 捕获输出时很常见）
 不会因为打印中文而 `UnicodeEncodeError` 崩掉。乱码不影响判定，介意的话先 `chcp 65001`。
+
+新增的 `course-system.py` 也只用 Python 标准库；Word 由内置 OOXML 生成器直接写出有效 `.docx`，不依赖 Pandoc 或 Office。
 
 ### 为什么需要 check-template-sync.py
 

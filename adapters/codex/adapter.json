@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "host_id": "codex",
+  "display_name": "Codex",
+  "entry": "ADAPTER.md",
+  "shared_skill": "../../skills/zucc-course-system/SKILL.md",
+  "packaging": "shared-skill",
+  "capabilities": {
+    "filesystem_read": "probe",
+    "filesystem_write": "probe",
+    "shell": "probe",
+    "browser": "probe",
+    "docx": "via-shared-cli-after-probe"
+  }
+}
+
