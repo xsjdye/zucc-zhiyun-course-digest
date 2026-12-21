@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -32,6 +33,10 @@ def _error(errors: List[str], message: str) -> None:
     errors.append(message)
 
 
+def _positive_score(value: object) -> bool:
+    return type(value) in (int, float) and 0 < value < math.inf
+
+
 def validate_mock_spec(
     spec: Dict[str, Any], course_dir: Path
 ) -> Tuple[List[str], List[str], Dict[str, Any]]:
@@ -50,18 +55,18 @@ def validate_mock_spec(
             validate_identifier(paper_id, "paper_id")
         except CourseSystemError as exc:
             _error(errors, str(exc))
-    title = str(spec.get("title", "")).strip()
+    title = str(spec.get("title") or "").strip()
     if not title:
         _error(errors, "模拟卷标题不能为空")
     duration = spec.get("duration_minutes")
-    if not isinstance(duration, int) or duration <= 0:
+    if type(duration) is not int or duration <= 0:
         _error(errors, "duration_minutes 必须是正整数")
     declared_total = spec.get("total_points")
-    if not isinstance(declared_total, (int, float)) or declared_total <= 0:
+    if not _positive_score(declared_total):
         _error(errors, "total_points 必须是正数")
 
     targets = spec.get("targets", [])
-    if not isinstance(targets, list) or not targets:
+    if not isinstance(targets, list) or not targets or not all(isinstance(t, str) for t in targets):
         _error(errors, "targets 必须列出至少一个考点 ID")
         targets = []
     duplicate_targets = [
@@ -88,19 +93,19 @@ def validate_mock_spec(
             _error(errors, f"蓝图题型不存在：{type_id or '<空>'}")
         count = item.get("count")
         points_each = item.get("points_each")
-        if not isinstance(count, int) or count <= 0:
+        if type(count) is not int or count <= 0:
             _error(errors, f"蓝图 {type_id or index} 的 count 必须是正整数")
-        if not isinstance(points_each, (int, float)) or points_each <= 0:
+        if not _positive_score(points_each):
             _error(errors, f"蓝图 {type_id or index} 的 points_each 必须是正数")
     if len(blueprint_types) != len(set(blueprint_types)):
         _error(errors, "blueprint 中同一题型不能出现两次")
-    if len(blueprint) == len(set(blueprint_types)):
+    if not errors:
         blueprint_total = sum(
             float(item.get("count", 0)) * float(item.get("points_each", 0))
             for item in blueprint
             if isinstance(item, dict)
         )
-        if isinstance(declared_total, (int, float)) and abs(blueprint_total - declared_total) > 1e-6:
+        if _positive_score(declared_total) and abs(blueprint_total - declared_total) > 1e-6:
             _error(
                 errors,
                 f"蓝图小计 {blueprint_total:g} 与 total_points {declared_total:g} 不一致",
@@ -127,13 +132,13 @@ def validate_mock_spec(
             question_id = f"Q{index}"
         question_ids.append(question_id)
         for field in ("prompt", "answer", "explanation"):
-            if not str(item.get(field, "")).strip():
+            if item.get(field) is None or not str(item[field]).strip():
                 _error(errors, f"{question_id} 缺少 {field}")
         type_id = str(item.get("type_id", "")).strip()
         if type_id not in type_map:
             _error(errors, f"{question_id} 的题型不存在：{type_id or '<空>'}")
         score = item.get("score")
-        if not isinstance(score, (int, float)) or score <= 0:
+        if not _positive_score(score):
             _error(errors, f"{question_id} 的 score 必须是正数")
             score = 0
         else:
@@ -142,7 +147,8 @@ def validate_mock_spec(
         type_scores[type_id].append(float(score))
 
         item_targets = item.get("target_ids", [])
-        if not isinstance(item_targets, list) or not item_targets:
+        if (not isinstance(item_targets, list) or not item_targets
+                or not all(isinstance(t, str) for t in item_targets)):
             _error(errors, f"{question_id} 必须至少关联一个 target_id")
             item_targets = []
         for target in item_targets:
@@ -202,11 +208,11 @@ def validate_mock_spec(
     ]
     if duplicate_questions:
         _error(errors, f"question_id 重复：{', '.join(duplicate_questions)}")
-    if isinstance(declared_total, (int, float)) and abs(actual_total - declared_total) > 1e-6:
+    if _positive_score(declared_total) and abs(actual_total - declared_total) > 1e-6:
         _error(errors, f"题目总分 {actual_total:g} 与 total_points {declared_total:g} 不一致")
 
     blueprint_map = {
-        str(item.get("type_id", "")): item
+        str(item.get("type_id", "")).strip(): item
         for item in blueprint
         if isinstance(item, dict)
     }
@@ -222,7 +228,7 @@ def validate_mock_spec(
                 errors,
                 f"题型 {type_id} 数量为 {type_counts.get(type_id, 0)}，蓝图要求 {count}",
             )
-        if type_scores.get(type_id) and any(
+        if _positive_score(points_each) and any(
             abs(value - float(points_each)) > 1e-6
             for value in type_scores[type_id]
         ):
@@ -419,6 +425,10 @@ def generate_mock(
         raise CourseSystemError(
             f"该模拟卷已存在：{target_dir}；确认覆盖时传 --replace"
         )
+    if target_dir.exists():
+        previous = load_json(target_dir / "试卷规格.json")
+        if previous.get("paper_id") != paper_id:
+            raise CourseSystemError("输出目录属于另一份模拟卷，请使用不同的标题或 ID")
     target_dir.mkdir(parents=True, exist_ok=True)
     normalized = dict(spec)
     normalized["schema_version"] = SCHEMA_VERSION

@@ -165,6 +165,10 @@ class CourseSystemTestCase(unittest.TestCase):
 
 正文标记ALPHA
 
+**【延】** 旧版补充
+补充续行
+**【课】** 课堂原话
+
 ```mermaid
 媒介 -->|改变| 呈现方式
 ```
@@ -186,7 +190,7 @@ class CourseSystemTestCase(unittest.TestCase):
         (lesson["path"] / "复习资料.md").write_text(markdown, encoding="utf-8")
         set_profile(
             self.library,
-            {"transcript": False, "extensions": False, "key_points": True},
+            {"transcript": False, "extensions": False, "attendance": False, "key_points": True},
             course_selector="course-test01",
             lesson_selector=lesson["meta"]["lesson_id"],
         )
@@ -197,6 +201,16 @@ class CourseSystemTestCase(unittest.TestCase):
         self.assertNotIn("-->", text)
         self.assertNotIn("逐字稿标记DELTA", text)
         self.assertNotIn("延伸标记GAMMA", text)
+        self.assertNotIn("课堂考勤", text)
+        self.assertNotIn("旧版补充", text)
+        self.assertNotIn("补充续行", text)
+        self.assertIn("课堂原话", text)
+        output = self.base / "filtered"
+        manifest = create_cloud_bundle(self.library, output, acknowledge_cloud=True)
+        cloud = (output / manifest["courses"][0]["file"]).read_text(encoding="utf-8")
+        self.assertNotIn("课堂签到", cloud)
+        self.assertNotIn("旧版补充", cloud)
+        self.assertIn("课堂原话", cloud)
 
         set_profile(
             self.library,
@@ -208,6 +222,7 @@ class CourseSystemTestCase(unittest.TestCase):
         text = docx_text(lesson["path"] / "复习资料.docx")
         self.assertIn("逐字稿标记DELTA", text)
         self.assertIn("延伸标记GAMMA", text)
+        self.assertIn("旧版补充", text)
 
     def test_exam_evidence_and_mock_validation(self) -> None:
         with self.assertRaises(CourseSystemError):
@@ -314,6 +329,73 @@ class CourseSystemTestCase(unittest.TestCase):
             upgraded, self.course["path"]
         )
         self.assertTrue(any("不能把模型建议" in item for item in errors), errors)
+
+    def test_cloud_bundle_cross_term_and_private_sections(self) -> None:
+        add_course(self.library, "数字媒体基础", "2027 春季")
+        lesson = add_lesson(self.library, "course-test01", "2026-10-08", 1, "测试")
+        (lesson["path"] / "复习资料.md").write_text(
+            "## 课程正文\n保留正文\n<!-- 私人备注 -->\n"
+            "## 第 1 段逐字稿\n隐藏转写\n~~~\n## 重点\n隐藏示例\n~~~\n"
+            "## 重点出处索引\n隐藏索引\n", encoding="utf-8"
+        )
+        output = self.base / "bundle"
+        manifest = create_cloud_bundle(self.library, output, acknowledge_cloud=True)
+        courses = manifest["courses"]
+        self.assertEqual(len({c["file"] for c in courses}), 2)
+        for course in courses:
+            text = (output / course["file"]).read_text(encoding="utf-8")
+            self.assertIn(course["course_id"], text)
+            self.assertNotIn("隐藏", text)
+            self.assertNotIn("私人备注", text)
+            if course["course_id"] == "course-test01":
+                self.assertIn("保留正文", text)
+
+    def test_import_deduplication_and_ocr_collision(self) -> None:
+        folder = self.course["path"] / "考试信息" / "课本"
+        ocr = self.base / "text.md"
+        def ingest(filename, content):
+            source = self.base / filename
+            source.write_bytes(content)
+            return ingest_material(self.library, "course-test01", "textbook",
+                                   "教材", source, ocr_file=ocr)
+
+        with self.assertRaises(CourseSystemError):
+            ingest("book.pdf", b"first")
+        self.assertFalse((folder / "book.pdf").exists())
+        ocr.write_text("第一本", encoding="utf-8")
+        first = ingest("book.pdf", b"first")
+        ocr.write_text("第二本", encoding="utf-8")
+        second = ingest("book.docx", b"second")
+        self.assertNotEqual(first["ocr_file"], second["ocr_file"])
+        self.assertEqual((folder / first["ocr_file"]).read_text(encoding="utf-8"), "第一本")
+        with self.assertRaises(CourseSystemError):
+            ingest("duplicate.pdf", b"first")
+        self.assertFalse((folder / "duplicate.pdf").exists())
+
+    def test_bad_mock_fields_report_validation_errors(self) -> None:
+        spec = {
+            "targets": [{}],
+            "blueprint": [{"type_id": "QT-A", "count": 1, "points_each": "bad"}],
+            "questions": [{"type_id": "QT-A", "score": True, "sources": [None],
+                           "target_ids": [[]], "evidence_level": "teacher_explicit"}],
+            "total_points": float("nan"),
+        }
+        errors, _, _ = validate_mock_spec(spec, self.course["path"])
+        for field in ("targets", "points_each", "score", "出处", "total_points"):
+            self.assertTrue(any(field in error for error in errors), errors)
+
+    def test_migration_refuses_recursive_target(self) -> None:
+        legacy = self.base / "old"
+        legacy.mkdir()
+        with self.assertRaises(CourseSystemError):
+            migrate_legacy(legacy, legacy / "new")
+        self.assertFalse((legacy / "new").exists())
+
+    def test_missing_word_with_sidecar(self) -> None:
+        lesson = add_lesson(self.library, "course-test01", "2026-10-08", 1, "测试")
+        build_library(self.library)
+        (lesson["path"] / "复习资料.docx").unlink()
+        self.assertIn("missing-word", {issue["code"] for issue in audit_library(self.library)})
 
     def test_material_copy_dedupe_cloud_bundle_and_safety(self) -> None:
         source_file = self.base / "课本样例.pdf"

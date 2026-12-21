@@ -20,6 +20,13 @@ jobs:
         python-version:
           - "3.9"
           - "3.12"
+        # Ubuntu 26.04 has no setup-python build for Python 3.9.
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          - os: ubuntu-22.04
+            python-version: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

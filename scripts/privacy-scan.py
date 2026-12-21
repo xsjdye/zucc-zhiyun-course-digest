@@ -119,13 +119,13 @@ def scan():
         for lineno, line in enumerate(text.splitlines(), 1):
             for label, pat in BLOCK_PATTERNS:
                 if pat.search(line):
-                    blocking.append((rel, lineno, label, line.strip()[:90]))
+                    blocking.append((rel, lineno, label, "[已隐藏]"))
             for label, pat in WARN_PATTERNS:
                 if pat.search(line):
-                    warnings.append((rel, lineno, label, line.strip()[:90]))
+                    warnings.append((rel, lineno, label, "[已隐藏]"))
             for kw in keywords:
                 if kw in line:
-                    blocking.append((rel, lineno, f"敏感词命中「{kw}」", line.strip()[:90]))
+                    blocking.append((rel, lineno, "敏感词命中", "[已隐藏]"))
 
     return blocking, warnings, keywords
 
@@ -143,7 +143,6 @@ def report(blocking, warnings, keywords, strict):
         print(f"❌ 阻断级命中 {len(blocking)} 处 —— 不要上传，先处理：")
         for rel, ln, label, snippet in blocking:
             print(f"   {rel}:{ln}  [{label}]")
-            print(f"       {snippet}")
     else:
         print("✅ 无阻断级命中")
     print()
@@ -151,7 +150,7 @@ def report(blocking, warnings, keywords, strict):
     if warnings:
         print(f"⚠️  提示级 {len(warnings)} 处（可能是故意的，请自行确认）：")
         for rel, ln, label, snippet in warnings:
-            print(f"   {rel}:{ln}  [{label}]  {snippet[:60]}")
+            print(f"   {rel}:{ln}  [{label}]")
     else:
         print("✅ 无提示级命中")
 

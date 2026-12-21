@@ -369,7 +369,7 @@ def audit_library(root: Path, *, cloud: bool = False) -> List[Dict[str, str]]:
                         str(exc),
                     )
             sidecar_path = lesson["path"] / "复习资料.docx.json"
-            if source.exists() and sidecar_path.exists():
+            if source.exists() and sidecar_path.is_file() and (lesson["path"] / "复习资料.docx").is_file():
                 sidecar = load_json(sidecar_path)
                 profile = resolve_profile(library, meta, lesson_meta)
                 expected = sha256_text(

@@ -189,10 +189,15 @@ def render_template(name: str, values: Dict[str, str]) -> str:
 
 def unique_child(parent: Path, name: str, suffix: Optional[str] = None) -> Path:
     candidate = parent / name
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return candidate
     tag = safe_name(suffix or new_id("n").split("-")[-1], fallback="copy", limit=24)
-    return parent / f"{name}-{tag}"
+    candidate = parent / f"{name}-{tag}"
+    number = 1
+    while candidate.exists() or candidate.is_symlink():
+        number += 1
+        candidate = parent / f"{name}-{tag}-{number}"
+    return candidate
 
 
 def relative_posix(path: Path, root: Path) -> str:

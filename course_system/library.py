@@ -400,6 +400,9 @@ def resolve_profile(
 
 def _section_key(heading: str) -> str:
     normalized = remove_html_comments(heading).strip()
+    for key in ("transcript", "sources"):
+        if any(alias in normalized for alias in SECTION_ALIASES[key]):
+            return key
     if re.match(r"^第\s*\d+\s*段", normalized):
         return "course_content"
     for key, aliases in SECTION_ALIASES.items():
@@ -416,7 +419,16 @@ def parse_sections(markdown: str) -> Tuple[str, str, List[Tuple[str, str, int]]]
     sections: List[Tuple[str, str, int]] = []
     current_heading: Optional[str] = None
     current_lines: List[str] = []
+    fence = ""
     for line in lines:
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence or marker:
+            (preamble if current_heading is None else current_lines).append(line)
+            if not fence:
+                fence = marker.group(1)
+            elif re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
+                fence = ""
+            continue
         h1 = re.match(r"^#\s+(.+?)\s*$", line)
         h2 = re.match(r"^##\s+(.+?)\s*$", line)
         if h1 and not title:
@@ -441,11 +453,28 @@ def parse_sections(markdown: str) -> Tuple[str, str, List[Tuple[str, str, int]]]
     return title, "\n".join(preamble).strip(), sections
 
 
+def _without_extensions(content: str) -> str:
+    """Remove marked v2 paragraphs, including wrapped continuation lines."""
+    retained = []
+    skipping = False
+    for line in content.splitlines():
+        if re.match(r"^\s*(?:[-*+]\s+)?(?:\*\*)?【延】", line):
+            skipping = True
+        elif not line.strip() or re.match(r"^\s*(?:#+\s|(?:\*\*)?【课】|[-*+]\s)", line):
+            skipping = False
+        if not skipping:
+            retained.append(line)
+    return "\n".join(retained).strip()
+
+
 def _filtered_markdown(markdown: str, profile: Dict[str, bool]) -> Tuple[str, str]:
     _, preamble, sections = parse_sections(markdown)
     grouped: Dict[str, List[Tuple[str, str, int]]] = defaultdict(list)
     for heading, content, order in sections:
-        grouped[_section_key(heading)].append((heading, content, order))
+        key = _section_key(heading)
+        if key == "course_content" and not profile.get("extensions", True):
+            content = _without_extensions(content)
+        grouped[key].append((heading, content, order))
     rendered: List[str] = []
     for key, _ in SECTION_SEQUENCE:
         if not profile.get(key, True):
@@ -493,17 +522,18 @@ def export_lesson_docx(
             ]
         )
     )
-    fill = {
-        "detected": "FFF2CC",
-        "not_detected": "E2F0D9",
-        "unknown": "E7E6E6",
-    }.get(state, "E7E6E6")
-    builder.callout(
-        "课堂考勤",
-        f"{ATTENDANCE_LABELS.get(state, '无法判断')}｜依据：{basis}。"
-        "此项只表示课堂是否出现签到，不代表本人签到状态。",
-        fill,
-    )
+    if profile["attendance"]:
+        fill = {
+            "detected": "FFF2CC",
+            "not_detected": "E2F0D9",
+            "unknown": "E7E6E6",
+        }.get(state, "E7E6E6")
+        builder.callout(
+            "课堂考勤",
+            f"{ATTENDANCE_LABELS.get(state, '无法判断')}｜依据：{basis}。"
+            "此项只表示课堂是否出现签到，不代表本人签到状态。",
+            fill,
+        )
     if meta.get("source_type") == "legacy-v2" or meta.get("migration"):
         builder.callout(
             "迁移提示",
@@ -777,8 +807,10 @@ def _validate_evidence(
         )
     cleaned: List[Dict[str, str]] = []
     for source in sources:
+        if not isinstance(source, dict):
+            raise CourseSystemError("每条出处必须是对象")
         source_kind = str(source.get("kind", "")).strip()
-        locator = str(source.get("locator", "")).strip()
+        locator = str(source.get("locator") or "").strip()
         if source_kind not in {"teacher", "lesson", "past_paper", "textbook", "model"}:
             raise CourseSystemError(f"未知出处类型：{source_kind}")
         if not locator:
@@ -896,20 +928,22 @@ def ingest_material(
         raise CourseSystemError(f"找不到材料文件：{source_file}")
     folder_name = "历年试题" if kind == "past-paper" else "课本"
     target_dir = course["path"] / "考试信息" / folder_name
-    target_name = safe_name(source_file.name, limit=140)
-    target = target_dir / target_name
-    if target.exists() and sha256_file(target) != sha256_file(source_file):
-        target = unique_child(
-            target_dir,
-            f"{target.stem}-{sha256_file(source_file)[:6]}{target.suffix}",
-        )
-    if not target.exists() or target.resolve() != source_file:
-        shutil.copy2(source_file, target)
-    digest = sha256_file(target)
+    digest = sha256_file(source_file)
     data = load_json(course["path"] / "考试信息" / "材料索引.json")
     collection = "past_papers" if kind == "past-paper" else "textbooks"
     if any(item.get("sha256") == digest for item in data.get(collection, [])):
         raise CourseSystemError("相同材料已经登记过，未重复加入")
+    ocr_source = None
+    if kind == "textbook" and ocr_file:
+        ocr_source = ocr_file.expanduser().resolve()
+        if not ocr_source.is_file():
+            raise CourseSystemError(f"找不到 OCR 文件：{ocr_source}")
+
+    target = target_dir / safe_name(source_file.name, limit=140)
+    if target.is_symlink() or (target.exists() and sha256_file(target) != digest):
+        target = unique_child(target_dir, f"{target.stem}-{digest[:6]}{target.suffix}")
+    if not target.exists():
+        shutil.copy2(source_file, target)
     prefix = "PP" if kind == "past-paper" else "TB"
     entry: Dict[str, Any] = {
         "id": new_id(prefix.lower()).upper(),
@@ -923,11 +957,10 @@ def ingest_material(
     else:
         entry["chapter"] = chapter.strip()
         entry["pages"] = pages.strip()
-        if ocr_file:
-            ocr_source = ocr_file.expanduser().resolve()
-            if not ocr_source.is_file():
-                raise CourseSystemError(f"找不到 OCR 文件：{ocr_source}")
+        if ocr_source:
             ocr_target = target_dir / f"{target.stem}.ocr.md"
+            if ocr_target.exists() or ocr_target.is_symlink():
+                ocr_target = unique_child(target_dir, f"{target.stem}-{digest[:8]}.ocr.md")
             shutil.copy2(ocr_source, ocr_target)
             entry["ocr_file"] = ocr_target.name
     data.setdefault(collection, []).append(entry)

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import hashlib
 import re
 import shutil
-from collections import Counter
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -44,6 +43,8 @@ def _is_safe_snapshot_file(path: Path, source: Path) -> bool:
         relative = path.relative_to(source)
     except ValueError:
         return False
+    if path.is_symlink():
+        return False
     if any(part.startswith(".") for part in relative.parts):
         return False
     lowered = path.name.lower()
@@ -79,12 +80,15 @@ def _snapshot(source: Path, library: Path) -> Tuple[str, List[Path]]:
     snapshot_id = _snapshot_id(files, source)
     target = library / "迁移原件" / snapshot_id
     if not target.exists():
-        for path in files:
-            relative = path.relative_to(source)
-            destination = target / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, destination)
-    return snapshot_id, files
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            staged = Path(staging) / snapshot_id
+            for path in files:
+                destination = staged / path.relative_to(source)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, destination)
+            staged.rename(target)
+    return snapshot_id, [target / path.relative_to(source) for path in files]
 
 
 def _legacy_record(path: Path, source: Path) -> Optional[Dict[str, Any]]:
@@ -134,6 +138,8 @@ def migrate_legacy(
     if is_library(source):
         raise CourseSystemError("迁移源已经是新资料库，拒绝递归迁入")
     library = library_path.expanduser().resolve()
+    if library == source or source in library.parents:
+        raise CourseSystemError("新资料库不能位于旧资料目录内，以免重复迁入")
     if not library.exists():
         library = init_library(library, library_name)
     else:
@@ -142,7 +148,7 @@ def migrate_legacy(
 
     records: List[Dict[str, Any]] = []
     for path in snapshot_files:
-        record = _legacy_record(path, source)
+        record = _legacy_record(path, library / "迁移原件" / snapshot_id)
         if record:
             records.append(record)
     if not records:
@@ -157,8 +163,13 @@ def migrate_legacy(
         ).append(record)
     for group in course_groups.values():
         missing = [item for item in group if item["sequence"] <= 0]
-        for fallback, item in enumerate(sorted(missing, key=lambda x: x["date"]), 1):
+        used = {item["sequence"] for item in group}
+        fallback = 1
+        for item in sorted(missing, key=lambda x: (x["date"], x["relative"])):
+            while fallback in used:
+                fallback += 1
             item["sequence"] = fallback
+            fallback += 1
 
     existing_courses = {
         (item["meta"].get("name"), item["meta"].get("term")): item
@@ -230,11 +241,11 @@ def migrate_legacy(
                     attendance_basis="旧版 v2 笔记没有可核验的课堂签到记录",
                     lesson_id=lesson_id,
                 )
-            except CourseSystemError:
+            except CourseSystemError as exc:
                 skipped.append(
                     {
                         "source": record["relative"],
-                        "reason": f"稳定课时 ID 冲突：{lesson_id}",
+                        "reason": str(exc),
                     }
                 )
                 continue

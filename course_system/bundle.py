@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Dict, List
 
@@ -103,16 +104,15 @@ def create_cloud_bundle(
         pass
     else:
         raise CourseSystemError("云端资料包必须放在本地资料库之外，避免被再次当作原始库扫描")
-    if output.exists() and any(output.iterdir()):
+    if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise CourseSystemError(f"输出目录不是空目录，拒绝覆盖：{output}")
-    if output.exists():
-        output.rmdir()
+    library_meta = load_json(root / "library.json")
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(
         tempfile.mkdtemp(prefix=f".{output.name}.", dir=str(output.parent))
     )
 
-    library_meta = load_json(root / "library.json")
+    used_names = {"readme.md", "bundle.json"}
     course_summaries: List[Dict[str, object]] = []
     generated_texts: Dict[str, str] = {}
     try:
@@ -141,7 +141,7 @@ def create_cloud_bundle(
                 profile = resolve_profile(library_meta, meta, lesson_meta)
                 profile["transcript"] = False
                 profile["sources"] = False
-                _preamble, selected = _filtered_markdown(markdown, profile)
+                _preamble, selected = _filtered_markdown(remove_html_comments(markdown), profile)
                 attendance = lesson_meta.get("attendance", {})
                 state = attendance.get("state", "unknown")
                 basis = attendance.get("basis", "尚未取得材料")
@@ -152,11 +152,14 @@ def create_cloud_bundle(
                         + f"{int(lesson_meta.get('sequence', 0)):02d} 讲 · "
                         + f"{lesson_meta.get('title', '未命名')}",
                         "",
+                    ]
+                )
+                if profile["attendance"]:
+                    parts.extend([
                         f"> 课堂签到：{ATTENDANCE_LABELS.get(state, '无法判断')}。"
                         f"依据：{basis}。只表示课堂是否出现签到，不代表本人签到状态。",
                         "",
-                    ]
-                )
+                    ])
                 if selected:
                     # The selected Markdown has H2 headings; shift them under the lesson H2.
                     shifted = re.sub(r"^## ", "### ", selected, flags=re.MULTILINE)
@@ -193,6 +196,13 @@ def create_cloud_bundle(
                     )
             text = "\n".join(parts).strip() + "\n"
             filename = safe_name(f"{meta['name']}-云端资料包", limit=90) + ".md"
+            # 同名跨学期课程、文件名清洗和大小写折叠都可能造成冲突。
+            stem = Path(filename).stem
+            number = 1
+            while unicodedata.normalize("NFC", filename).casefold() in used_names:
+                number += 1
+                filename = f"{stem}-{number}.md"
+            used_names.add(unicodedata.normalize("NFC", filename).casefold())
             generated_texts[filename] = text
             course_summaries.append(
                 {
@@ -239,6 +249,8 @@ def create_cloud_bundle(
             raise CourseSystemError("\n".join(safety_errors))
         for filename, text in generated_texts.items():
             atomic_write_text(temporary / filename, text)
+        if output.exists():
+            output.rmdir()
         temporary.replace(output)
         return manifest
     except Exception:
