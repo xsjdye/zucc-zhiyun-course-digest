@@ -98,6 +98,32 @@ function mkFetch(s, p, t) {
 
   // 断言
   const T = [];
+  const args = ['2026-10-15', ''];
+  const first = await run('选择第一节', sched(DAYS), ppt([]), trans([]), args, { pick: 0 });
+  T.push(['允许选择第 0 项', first.ok && first.meta.course_title === '数字媒体传播']);
+  for (const pick of [-1, 0.5, null, NaN]) {
+    const invalid = await run('非法序号', sched(DAYS), ppt([]), trans([]), args, { pick });
+    T.push(['拒绝非法序号 ' + pick, invalid.ok === false]);
+  }
+  const expired = { success: true, result: { data: '未传入token' } };
+  const failed = await run('登录失效', expired, ppt([]), trans([]), args);
+  T.push(['登录失效不会误报无课', failed.ok === false && failed.error.includes('登录')]);
+  const recent = vm.runInNewContext(src + '\n zccRecent', {
+    fetch: mkFetch(expired), sessionStorage: { getItem: () => '{"id":"9"}' }, document
+  });
+  T.push(['最近课程识别备用身份并报告登录失效', !!(await recent()).error]);
+  for (const content of [JSON.stringify(SEGS), {}]) {
+    const payload = trans(content);
+    payload.list[0].trans_content = JSON.stringify(SEGS);
+    const result = await run('字符串转写', sched(DAYS), ppt([]), payload, args, { pick: 0 });
+    T.push(['兼容转写字符串及备用字段', result.transcript.exported === 2]);
+  }
+  T.push(['空转写标为不可用', first.transcript.available === false]);
+  const bad = { code: 1, list: [] };
+  for (const [frames, transcript] of [[bad, trans([])], [ppt([]), bad]]) {
+    const error = await run('接口错误', sched(DAYS), frames, transcript, args, { pick: 0 });
+    T.push(['接口错误不会报告成功', error.ok === false]);
+  }
   T.push(['三条错误分支都是 ok:false', e1.ok === false && e2.ok === false && e3.ok === false]);
   T.push(['错误分支不带 transcript（形状确实不同）', !('transcript' in e1) && !('transcript' in e2) && !('transcript' in e3)]);
   T.push(['成功分支 ok:true', ok1.ok === true && ok2.ok === true && ok3.ok === true]);
@@ -111,6 +137,6 @@ function mkFetch(s, p, t) {
   let all = true;
   for (const [n, ok] of T) { console.log((ok ? '✅ ' : '❌ ') + n); if (!ok) all = false; }
   console.log();
-  console.log(all ? '✅ 8 条断言全过' : '❌ 有断言失败');
+  console.log(all ? '✅ ' + T.length + ' 条断言全过' : '❌ 有断言失败');
   process.exit(all ? 0 : 1);
 })();

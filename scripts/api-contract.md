@@ -66,7 +66,7 @@ classroom 发出的跳转本身用的是 `http://`，正常路径下不会踩到
 // 成功
 { ok: true, meta: {...}, transcript: {available, total_segments, exported, text, ...}, frames: {total_all, total, list} }
 
-// 失败（无匹配 / 多匹配未指定 pick / pick 越界）
+// 失败（接口响应异常 / 无匹配 / 多匹配未指定 pick / pick 越界）
 { ok: false, error: '…', matches?: [...], available?: [...] }
 ```
 
@@ -84,7 +84,7 @@ classroom 发出的跳转本身用的是 `http://`，正常路径下不会踩到
 | `transcript.exported` / `exported_chars` | 窗口内合并后的段数与字数 |
 
 改了 `fetch-lesson.js` 之后跑 `node scripts/test-fetch-lesson.js`——它桩掉三个接口，
-把四条分支和上述语义差异都断言一遍（8 条）。
+把四条分支和上述语义差异都断言一遍，另测登录失效、选课序号和转写兼容性。
 
 ---
 

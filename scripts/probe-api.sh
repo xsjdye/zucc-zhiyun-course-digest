@@ -2,16 +2,17 @@
 # 智云课堂 API 探测脚本 —— 只读探测，不提交任何作业、不修改任何数据
 #
 # 目的：在写自动化脚本之前，先确认三件事
-#   1. token 该放在哪个 header 里（token / Authorization / Cookie）
-#   2. 服务端是否校验 Origin / Referer（你笔记里写过"跨域 API 需在同域页面内调用"）
-#   3. 三个端点真实的返回字段结构（课程安排 / PPT 列表 / 语音转录）
+#   1. 检查 token 或 Authorization 请求头对应的响应
+#   2. 附带课堂页面的 Origin / Referer
+#   3. 三个端点是否返回列表（课程安排 / PPT 列表 / 语音转录）
 #
 # 用法：
-#   bash scripts/probe-api.sh
+#   bash scripts/probe-api.sh  # 可选环境变量 CID、SID 指定自己的课程和课时，需 Python 3
 #   脚本会让你粘贴 token（不回显、不写入任何文件、不会出现在输出里）
 #
 # 跑完把【输出】整段贴回来即可 —— 输出里不含 token。
 
+set +x
 set -u
 
 BASE="https://yjapi.hzcu.edu.cn"
@@ -22,62 +23,58 @@ echo " 智云课堂 API 探测（只读）"
 echo "════════════════════════════════════════════════════════"
 echo
 printf '请把 token 粘贴到下面（输入不回显，按回车结束）：\ntoken> '
-read -rs TK
+IFS= read -rs TK
 echo
 if [ -z "${TK:-}" ]; then echo "❌ 没输入 token，退出"; exit 1; fi
 echo "  （已收到 ${#TK} 个字符的 token，不会打印它）"
 echo
 
-# 探测用公共头：带同域 Origin/Referer，模拟"在同域页面内调用"
-common_headers() {
-  printf '%s\n' "-H" "Origin: $ORIGIN" "-H" "Referer: $ORIGIN/" "-H" "User-Agent: Mozilla/5.0"
-}
+# 响应仅用于本机结构检查，退出时删除。
+umask 077
+response=$(mktemp) || exit 1
+trap 'rm -f "$response"' EXIT
+trap 'exit 1' INT TERM HUP
+if [[ "$TK" == *$'\r'* ]]; then exit 1; fi
 
 probe() {
   local label="$1" url="$2"
   echo "────────────────────────────────────────────────────────"
-  echo "【$label】"
-  echo "  $url"
+  echo "【${label}】"
   for h in "token: $TK" "Authorization: Bearer $TK" "Authorization: $TK"; do
     local hname="${h%%:*}"
-    local code
-    code=$(curl -s -o /tmp/zc_probe.json -w '%{http_code}' \
-      --max-time 20 \
-      -H "$h" -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" -H "User-Agent: Mozilla/5.0" \
-      "$url" 2>/dev/null)
-    local size
-    size=$(wc -c < /tmp/zc_probe.json 2>/dev/null | tr -d ' ')
-    printf "  %-14s → HTTP %-4s  响应 %-6s 字节\n" "[$hname]" "${code:-000}" "${size:-0}"
-    if [ "${code:-000}" = "200" ] && [ "${size:-0}" -gt 20 ]; then
-      echo "  ✅ 这个 header 有效，内容前 400 字节："
-      # 抹掉任何可能出现的 token 字串
-      head -c 400 /tmp/zc_probe.json | sed "s/${TK}/***REDACTED***/g"
-      echo
-      echo "  >>> 请记录：本次有效的 header 名是 [$hname]"
+    local code size
+    code=$(printf '%s\n' "$h" | curl -q -s -o "$response" -w '%{http_code}' \
+      --max-time 20 -H @- -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" \
+      -H "User-Agent: Mozilla/5.0" "$url") || continue
+    size=$(wc -c < "$response" | tr -d ' ')
+    printf "  %-14s → HTTP %-4s  响应 %-6s 字节\n" "[$hname]" "$code" "$size"
+    if [ "$code" = 200 ] && python3 - "$response" <<'PYTHON'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+    result = data.get("result", data)
+    valid = data.get("success") is not False and isinstance(result.get("list"), list)
+except (OSError, ValueError, AttributeError):
+    valid = False
+sys.exit(0 if valid else 1)
+PYTHON
+    then
+      echo "  已收到列表响应 [$hname]"
       return 0
     fi
   done
-  echo "  ⚠️ 三种 header 都没拿到 200 —— 可能需要 Cookie 会话，或该接口要求 POST"
+  echo "  未收到有效列表，请确认登录状态及接口参数"
   return 1
 }
 
-echo
-echo "══════ 第 1 步：课程安排（先拿到 course_id / sub_id）══════"
-probe "get-week-schedules" "$BASE/courseapi/v2/schedule/get-week-schedules"
-
-echo
-echo "══════ 第 2 步：填 ID 后再跑下面两项 ══════"
-echo "  从上面响应里找到 course_id 和 sub_id，然后编辑本文件末尾的 CID/SID，"
-echo "  或直接手动跑（把 <CID> <SID> 换成真实值）："
-echo
-echo "  # PPT 帧列表"
-echo "  curl -s -H \"token: \$TK\" -H \"Origin: $ORIGIN\" \\"
-echo "    \"$BASE/pptnote/v1/schedule/search-ppt?course_id=<CID>&sub_id=<SID>\" | head -c 800"
-echo
-echo "  # 平台语音转录（关键：看 all_content 是字符串/数组/空对象哪种）"
-echo "  curl -s -H \"token: \$TK\" -H \"Origin: $ORIGIN\" \\"
-echo "    \"$BASE/courseapi/v3/web-socket/search-trans-result?sub_id=<SID>\" | head -c 800"
-echo
-echo "════════════════════════════════════════════════════════"
-echo " 把上面所有【输出】贴回来（已自动抹掉 token）"
-echo "════════════════════════════════════════════════════════"
+status=0
+probe "get-week-schedules" "$BASE/courseapi/v2/schedule/get-week-schedules" || status=1
+if [[ -n "${CID:-}" && -n "${SID:-}" ]]; then
+  [[ "$CID" =~ ^[0-9]+$ && "$SID" =~ ^[0-9]+$ ]] || exit 1
+  probe "search-ppt" "$BASE/courseapi/v2/schedule/search-ppt?course_id=$CID&sub_id=$SID" || status=1
+  probe "search-trans-result" "$BASE/courseapi/v3/web-socket/search-trans-result?sub_id=$SID" || status=1
+fi
+exit "$status"

@@ -48,7 +48,10 @@ async function zccFetch(date, keyword, opts) {
   var sch = await (await fetch(API + '/courseapi/v2/schedule/get-week-schedules?user_id=' +
     encodeURIComponent(uid) + '&tenant_id=' + TENANT + '&start_at=' + ymd(from) + '&end_at=' + ymd(to),
     { credentials: 'include' })).json();
-  var days = (sch.result && sch.result.list) || [];
+  if (!sch || sch.success === false || !sch.result || !Array.isArray(sch.result.list)) {
+    return { ok: false, error: '课表请求失败，请确认登录状态后重试' };
+  }
+  var days = sch.result.list;
 
   var matched = [];
   days.forEach(function (day) {
@@ -63,11 +66,11 @@ async function zccFetch(date, keyword, opts) {
     days.forEach(function (day) { (day.course || []).forEach(function (c) { avail.push(day.day + ' ' + c.course_title); }); });
     return { ok: false, error: '该日期没有匹配「' + keyword + '」的课', hint: '本周有课的条目：', available: avail };
   }
-  if (matched.length > 1 && !opts.pick) {
+  if (matched.length > 1 && opts.pick === undefined) {
     return { ok: false, error: '匹配到多节课，请用更长的关键词，或加 {pick: 序号}', matches: matched.map(function (c, i) { return { pick: i, title: c.course_title, time: c.begin_time, room: c.room_name }; }) };
   }
-  var idx = opts.pick || 0;
-  if (idx >= matched.length) {
+  var idx = opts.pick === undefined ? 0 : opts.pick;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= matched.length) {
     return { ok: false, error: 'pick 超出范围：' + date + ' 只匹配到 ' + matched.length + ' 节，可选 0~' + (matched.length - 1) };
   }
   var c = matched[idx];
@@ -96,7 +99,10 @@ async function zccFetch(date, keyword, opts) {
   // 3) 课件帧。注意：**不要传 page / per-page**，一传就变成每页 10 条
   var ppt = await (await fetch(API + '/courseapi/v2/schedule/search-ppt?course_id=' +
     encodeURIComponent(cid) + '&sub_id=' + encodeURIComponent(sid), { credentials: 'include' })).json();
-  var allFrames = (ppt.list || []).map(function (r) {
+  if (!ppt || !Array.isArray(ppt.list) || (ppt.code != null && Number(ppt.code) !== 0)) {
+    return { ok: false, error: '课件请求失败，请确认登录状态后重试' };
+  }
+  var allFrames = ppt.list.map(function (r) {
     var p = {};
     try { p = JSON.parse(r.content) || {}; } catch (e) {}
     return {
@@ -114,10 +120,24 @@ async function zccFetch(date, keyword, opts) {
   // 4) 平台语音转写
   var tr = await (await fetch(API + '/courseapi/v3/web-socket/search-trans-result?sub_id=' +
     encodeURIComponent(sid), { credentials: 'include' })).json();
-  var item = (tr.list || [])[0] || null;
-  var segs = item && Array.isArray(item.all_content) ? item.all_content : [];
+  if (!tr || !Array.isArray(tr.list) || (tr.code != null && Number(tr.code) !== 0)) {
+    return { ok: false, error: '转写请求失败，请确认登录状态后重试' };
+  }
+  var item = tr.list[0] || null;
+  function segments(value) {
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch (e) { return []; }
+    }
+    return Array.isArray(value) ? value : [];
+  }
+  var segs = item ? segments(item.all_content) : [];
+  if (item && !segs.length) segs = segments(item.trans_content);
+  var available = segs.some(function (segment) {
+    return segment && String(segment.Text || '').trim();
+  });
   var merged = [];
   segs.forEach(function (s) {
+    if (!s || !Number.isFinite(Number(s.BeginSec)) || !Number.isFinite(Number(s.EndSec))) return;
     if (Number(s.EndSec) > maxSec) return;
     if (Number(s.EndSec) <= minSec) return;   // 完全落在本段之前
     var t = String(s.Text || '').trim();
@@ -135,8 +155,8 @@ async function zccFetch(date, keyword, opts) {
     ok: true,
     meta: meta,
     transcript: {
-      available: !!item,
-      source: item ? ('平台语音识别 trans_type=' + item.trans_type) : '无（sub_status 未生成或该课无回放）',
+      available: available,
+      source: available ? ('平台语音识别 trans_type=' + item.trans_type) : '无（sub_status 未生成或该课无回放）',
       total_segments: segs.length,
       total_chars: item ? item.zh_num : 0,
       exported: merged.length,
@@ -172,7 +192,7 @@ async function zccRecent(opts) {
   var TENANT = '21';
   var WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   opts = opts || {};
-  var days = typeof opts.days === 'number' && opts.days > 0 ? Math.floor(opts.days) : 14;
+  var days = Number.isSafeInteger(opts.days) && opts.days > 0 ? opts.days : 14;
 
   function ymd(x) {
     return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
@@ -183,7 +203,10 @@ async function zccRecent(opts) {
   }
 
   var uid = '';
-  try { uid = String(JSON.parse(sessionStorage.getItem('user') || '{}').user_id || ''); } catch (e) {}
+  try {
+    var u = JSON.parse(sessionStorage.getItem('user') || '{}');
+    uid = String(u.user_id || u.id || '');
+  } catch (e) {}
   if (!uid) {
     var m = document.cookie.match(/(?:^|; )login_cmc_id=([^;]+)/);
     if (m) uid = decodeURIComponent(m[1]);
@@ -207,9 +230,12 @@ async function zccRecent(opts) {
         encodeURIComponent(uid) + '&tenant_id=' + TENANT +
         '&start_at=' + ymd(start) + '&end_at=' + ymd(end), { credentials: 'include' })).json();
     } catch (e) {
-      return { error: '取课表失败', detail: String(e).slice(0, 80), days: [] };
+      return { error: '取课表失败', days: [] };
     }
-    var list = (j.result && j.result.list) || [];
+    if (!j || j.success === false || !j.result || !Array.isArray(j.result.list)) {
+      return { error: '课表请求失败，请确认登录状态后重试', days: [] };
+    }
+    var list = j.result.list;
     list.forEach(function (day) {
       if (seen[day.day]) return;
       seen[day.day] = 1;

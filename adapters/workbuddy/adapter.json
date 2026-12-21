@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "host_id": "workbuddy",
+  "display_name": "WorkBuddy",
+  "entry": "ADAPTER.md",
+  "shared_skill": "../../skills/zucc-course-system/SKILL.md",
+  "packaging": "portable-entry",
+  "capabilities": {
+    "filesystem_read": "probe",
+    "filesystem_write": "probe",
+    "shell": "probe",
+    "browser": "probe",
+    "docx": "via-shared-cli-after-probe"
+  }
+}
+
